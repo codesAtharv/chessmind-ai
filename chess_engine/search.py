@@ -10,6 +10,15 @@ def material(board):
                for p in board.piece_map().values())
 
 
+def ordered(board, moves):
+    """Most promising captures first."""
+    def priority(move):
+        victim = board.piece_type_at(move.to_square)
+        if victim is None:
+            return 0
+        return 10 * VALUES[victim] - VALUES[board.piece_type_at(move.from_square)]
+    return sorted(moves, key=priority, reverse=True)
+
 def quiesce(board, alpha, beta):
     """Finish all captures before counting material."""
     if board.is_checkmate():
@@ -18,7 +27,7 @@ def quiesce(board, alpha, beta):
     if score >= beta:
         return beta
     alpha = max(alpha, score)
-    for move in list(board.generate_legal_captures()):
+    for move in ordered(board, board.generate_legal_captures()):
         board.push(move)
         score = -quiesce(board, -beta, -alpha)
         board.pop()
@@ -35,7 +44,7 @@ def negamax(board, depth, alpha, beta):
         return 0
     if depth == 0:
         return quiesce(board, alpha, beta)
-    for move in list(board.legal_moves):
+    for move in ordered(board, board.legal_moves):
         board.push(move)
         score = -negamax(board, depth - 1, -beta, -alpha)
         board.pop()
