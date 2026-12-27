@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ChessMind AI</title>
+<style>
+  body { font-family: sans-serif; text-align: center; }
+  #board { display: grid; grid-template-columns: repeat(8, 60px); width: 480px; margin: auto; }
+  #board div { height: 60px; font-size: 44px; line-height: 60px; cursor: pointer; }
+  .light { background: #f0d9b5; } .dark { background: #b58863; }
+  #board .selected { background: #f6f669; }
+  .white { color: #fff; text-shadow: 0 0 3px #000; } .black { color: #000; }
+</style>
+<h2>ChessMind AI</h2>
+<div id="board"></div>
+<p id="status">Your turn (White)</p>
+<button onclick="location.reload()">New game</button>
+<script>
+const ICONS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+let legal = [], selected = null, busy = false;
+
+async function post(url, body) {
+  const res = await fetch(url, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error("Server error " + res.status);
+  return res.json();
+}
+
+function say(text) { document.getElementById("status").textContent = text; }
+
+function draw() {
+  const board = document.getElementById("board");
+  board.innerHTML = "";
+  fen.split(" ")[0].split("/").forEach((row, r) => {
+    const cells = row.replace(/\d/g, n => " ".repeat(Number(n)));
+    [...cells].forEach((piece, f) => {
+      const name = "abcdefgh"[f] + (8 - r);
+      const div = document.createElement("div");
+      div.className = (r + f) % 2 ? "dark" : "light";
+      if (name === selected) div.classList.add("selected");
+      if (piece !== " ") {
+        const span = document.createElement("span");
+        span.textContent = ICONS[piece.toLowerCase()] + "\uFE0E";
+        span.className = piece === piece.toUpperCase() ? "white" : "black";
+        div.appendChild(span);
+      }
+      div.onclick = () => click(name);
+      board.appendChild(div);
+    });
+  });
+}
+
+async function refresh() {
+  const state = await post("/legal", { fen });
+  legal = state.moves;
+  if (state.over) say("Game over: " + state.result);
+  return state.over;
+}
+
+async function click(square) {
+  if (busy) return;
+  const options = selected ? legal.filter(m => m.startsWith(selected + square)) : [];
+  if (!options.length) { selected = square; draw(); return; }
+  const move = options.find(m => m.endsWith("q")) || options[0];  // promote to queen
+  busy = true; selected = null;
+  try {
+    fen = (await post("/apply", { fen, move })).fen;
+    draw();
+    if (!await refresh()) {
+      say("AI is thinking...");
+      const reply = await post("/move", { fen });
+      fen = reply.fen;
+      draw();
+      if (!await refresh()) say("AI played " + reply.san + ". Your turn");
+    }
+  } catch (error) { say(error.message); }
+  busy = false;
+}
+
+draw();
+refresh();
+</script>
