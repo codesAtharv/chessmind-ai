@@ -1,11 +1,11 @@
 import torch
-
+import os
 from chess_engine.encoder import encode_board
 from chess_engine.moves import legal_move_mask, move_to_index
 from chess_engine.style_search import style_move
 from models.network import ChessNet
 
-ROOT = "/content/drive/MyDrive/ChessMindAI/checkpoints"
+ROOT = os.environ.get("MODEL_DIR", "/content/drive/MyDrive/ChessMindAI/checkpoints")
 
 
 def load(path):
