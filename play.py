@@ -2,6 +2,7 @@ import chess
 import chess.svg
 import torch
 from IPython.display import SVG, display
+from chess_engine.search import best_move
 
 from chess_engine.encoder import encode_board
 from chess_engine.moves import legal_move_mask, move_to_index
@@ -14,7 +15,7 @@ def ai_move(model, board):
         policy, _ = model(x)
     mask = torch.from_numpy(legal_move_mask(board))
     policy = policy[0].masked_fill(~mask, -1e9)
-    return max(board.legal_moves, key=lambda m: policy[move_to_index(m)].item())
+    return best_move(board, lambda m: policy[move_to_index(m)].item())
 
 
 def play(weights):
