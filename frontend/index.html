@@ -1,81 +1,201 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ChessMind AI</title>
 <style>
-  body { font-family: sans-serif; text-align: center; }
-  #board { display: grid; grid-template-columns: repeat(8, 60px); width: 480px; margin: auto; }
-  #board div { height: 60px; font-size: 44px; line-height: 60px; cursor: pointer; }
-  .light { background: #f0d9b5; } .dark { background: #b58863; }
-  #board .selected { background: #f6f669; }
-  .white { color: #fff; text-shadow: 0 0 3px #000; } .black { color: #000; }
+:root { --bg:#1d2433; --panel:#273044; --text:#eef0f6; --muted:#9aa5bd;
+  --light:#e8e4da; --dark:#5f7399; --accent:#f2b84b;
+  --size:min(92vw, 82vh, 600px); }
+* { box-sizing:border-box; margin:0; }
+body { background:var(--bg); color:var(--text); font-family:"Segoe UI",system-ui,sans-serif; padding:20px; }
+main { display:flex; flex-wrap:wrap; justify-content:center; gap:24px; }
+.player { padding:8px 2px; font-weight:600; }
+#board { display:grid; grid-template:repeat(8,1fr)/repeat(8,1fr); width:var(--size); height:var(--size); border-radius:6px; overflow:hidden; }
+.sq { position:relative; border:0; padding:0; display:flex; align-items:center; justify-content:center;
+  font-size:calc(var(--size) / 10); line-height:1; cursor:pointer; font-family:"Segoe UI Symbol",sans-serif; }
+.l { background:var(--light); } .d { background:var(--dark); }
+.sq.last { box-shadow:inset 0 0 0 100px rgba(242,184,75,.4); }
+.sq.sel { box-shadow:inset 0 0 0 100px rgba(242,184,75,.75); }
+.sq.check { background:#d9534f; }
+.sq:focus-visible { outline:3px solid var(--accent); outline-offset:-3px; }
+.dot::after { content:""; position:absolute; width:28%; height:28%; border-radius:50%; background:rgba(20,25,40,.3); }
+.take::after { content:""; position:absolute; inset:4%; border:4px solid rgba(20,25,40,.35); border-radius:50%; }
+.w { color:#fff; text-shadow:0 0 2px #000,0 1px 3px #000; } .b { color:#161a22; }
+.coord { position:absolute; font:600 11px "Segoe UI",sans-serif; color:#222b40; }
+.d .coord { color:#fff; }
+.rank { top:2px; left:3px; } .file { bottom:1px; right:4px; }
+aside { width:300px; max-width:92vw; background:var(--panel); border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:12px; align-self:center; height:var(--size); min-height:420px; }
+h1 { font-size:20px; }
+#status { color:var(--accent); min-height:1.4em; }
+#moves { flex:1; overflow-y:auto; display:grid; grid-template-columns:36px 1fr 1fr; align-content:start; row-gap:6px; }
+#moves i { color:var(--muted); font-style:normal; }
+.buttons { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+button.act { background:#36415b; color:var(--text); border:0; border-radius:6px; padding:10px; font:600 14px inherit; cursor:pointer; }
+button.act:hover { background:#44516f; }
+button.main { grid-column:1/-1; background:var(--accent); color:#1d2433; }
+button.main:hover { background:#ffcb66; }
+select { background:var(--bg); color:var(--text); border:1px solid #44516f; border-radius:6px; padding:8px; }
 </style>
-<h2>ChessMind AI</h2>
-<div id="board"></div>
-<p id="status">Your turn (White)</p>
-<button onclick="location.reload()">New game</button>
+</head>
+<body>
+<main>
+  <section>
+    <div class="player" id="top">ChessMind AI</div>
+    <div id="board"></div>
+    <div class="player" id="bottom">You</div>
+  </section>
+  <aside>
+    <h1>ChessMind AI</h1>
+    <div id="status" role="status"></div>
+    <div id="moves"></div>
+    <label>Play as <select id="side"><option value="w">White</option><option value="b">Black</option></select></label>
+    <label>Promote to <select id="promo"><option value="q">Queen</option><option value="r">Rook</option><option value="b">Bishop</option><option value="n">Knight</option></select></label>
+    <div class="buttons">
+      <button class="act main" id="new">New game</button>
+      <button class="act" id="undo">Undo</button>
+      <button class="act" id="flip">Flip board</button>
+      <button class="act main" id="save">Save game</button>
+    </div>
+  </aside>
+</main>
 <script>
-const ICONS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
-let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-let legal = [], selected = null, busy = false;
+const $ = id => document.getElementById(id);
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const ICON = { k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
+let history, legal = [], selected, me = "w", flipped, busy, game = 0;
+
+const fen = () => history[history.length - 1].fen;
+const turn = () => fen().split(" ")[1];
+const say = text => $("status").textContent = text;
 
 async function post(url, body) {
-  const res = await fetch(url, { method: "POST",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (!res.ok) throw new Error("Server error " + res.status);
+  const res = await fetch(url, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) });
+  if (!res.ok) throw new Error("Server error " + res.status + ". Check the PowerShell window.");
   return res.json();
 }
 
-function say(text) { document.getElementById("status").textContent = text; }
+function squares(position) {   // { e2: "P", ... }
+  const map = {};
+  position.split(" ")[0].split("/").forEach((row, r) => {
+    let f = 0;
+    for (const c of row) {
+      if (c >= "1" && c <= "8") f += Number(c);
+      else map["abcdefgh"[f++] + (8 - r)] = c;
+    }
+  });
+  return map;
+}
 
 function draw() {
-  const board = document.getElementById("board");
-  board.innerHTML = "";
-  fen.split(" ")[0].split("/").forEach((row, r) => {
-    const cells = row.replace(/\d/g, n => " ".repeat(Number(n)));
-    [...cells].forEach((piece, f) => {
-      const name = "abcdefgh"[f] + (8 - r);
-      const div = document.createElement("div");
-      div.className = (r + f) % 2 ? "dark" : "light";
-      if (name === selected) div.classList.add("selected");
-      if (piece !== " ") {
-        const span = document.createElement("span");
-        span.textContent = ICONS[piece.toLowerCase()] + "\uFE0E";
-        span.className = piece === piece.toUpperCase() ? "white" : "black";
-        div.appendChild(span);
-      }
-      div.onclick = () => click(name);
-      board.appendChild(div);
-    });
-  });
-}
-
-async function refresh() {
-  const state = await post("/legal", { fen });
-  legal = state.moves;
-  if (state.over) say("Game over: " + state.result);
-  return state.over;
-}
-
-async function click(square) {
-  if (busy) return;
-  const options = selected ? legal.filter(m => m.startsWith(selected + square)) : [];
-  if (!options.length) { selected = square; draw(); return; }
-  const move = options.find(m => m.endsWith("q")) || options[0];  // promote to queen
-  busy = true; selected = null;
-  try {
-    fen = (await post("/apply", { fen, move })).fen;
-    draw();
-    if (!await refresh()) {
-      say("AI is thinking...");
-      const reply = await post("/move", { fen });
-      fen = reply.fen;
-      draw();
-      if (!await refresh()) say("AI played " + reply.san + ". Your turn");
+  const now = squares(fen());
+  const prev = history.length > 1 ? squares(history[history.length - 2].fen) : now;
+  const san = history[history.length - 1].san || "";
+  const inCheck = /[+#]/.test(san) ? (turn() === "w" ? "K" : "k") : null;
+  $("board").innerHTML = "";
+  for (let i = 0; i < 64; i++) {
+    const n = flipped ? 63 - i : i, f = n % 8, r = Math.floor(n / 8);
+    const name = "abcdefgh"[f] + (8 - r), piece = now[name];
+    const el = document.createElement("button");
+    el.className = "sq " + ((r + f) % 2 ? "d" : "l");
+    el.setAttribute("aria-label", name + (piece ? " " + piece : ""));
+    if (piece) {
+      const span = document.createElement("span");
+      span.textContent = ICON[piece.toLowerCase()] + "\uFE0E";
+      span.className = piece === piece.toUpperCase() ? "w" : "b";
+      el.append(span);
     }
-  } catch (error) { say(error.message); }
+    if (now[name] !== prev[name]) el.classList.add("last");
+    if (name === selected) el.classList.add("sel");
+    if (piece && piece === inCheck) el.classList.add("check");
+    if (selected && legal.some(m => m.startsWith(selected + name))) el.classList.add(piece ? "take" : "dot");
+    if (i % 8 === 0) el.insertAdjacentHTML("beforeend", `<span class="coord rank">${8 - r}</span>`);
+    if (i >= 56) el.insertAdjacentHTML("beforeend", `<span class="coord file">${"abcdefgh"[f]}</span>`);
+    el.onclick = () => click(name);
+    $("board").append(el);
+  }
+  const list = history.slice(1).map(h => h.san);
+  $("moves").innerHTML = list.map((s, i) => (i % 2 ? "" : `<i>${i / 2 + 1}.</i>`) + `<b>${s}</b>`).join("");
+  $("moves").scrollTop = $("moves").scrollHeight;
+  const meBottom = flipped === (me === "b");
+  $("bottom").textContent = meBottom ? "You" : "ChessMind AI";
+  $("top").textContent = meBottom ? "ChessMind AI" : "You";
+}
+
+async function next() {       // refresh legal moves, let the AI reply
+  const id = game;
+  busy = true;
+  try {
+    let state = await post("/legal", { fen:fen() });
+    if (id !== game) return;
+    if (!state.over && turn() !== me) {
+      say("AI is thinking…");
+      draw();
+      const reply = await post("/move", { fen:fen() });
+      if (id !== game) return;
+      history.push({ fen:reply.fen, san:reply.san });
+      draw();
+      state = await post("/legal", { fen:fen() });
+      if (id !== game) return;
+    }
+    legal = state.moves;
+    say(state.over ? "Game over: " + state.result : "Your turn");
+    draw();
+  } catch (e) { say(e.message); }
   busy = false;
 }
 
-draw();
-refresh();
+async function click(square) {
+  if (busy || turn() !== me) return;
+  const options = selected ? legal.filter(m => m.startsWith(selected + square)) : [];
+  if (!options.length) {
+    selected = legal.some(m => m.startsWith(square)) ? square : null;
+    draw();
+    return;
+  }
+  const move = options.find(m => m.endsWith($("promo").value)) || options[0];
+  const id = game;
+  selected = null;
+  busy = true;
+  try {
+    const mine = await post("/apply", { fen:fen(), move });
+    if (id !== game) return;
+    history.push({ fen:mine.fen, san:mine.san });
+    draw();
+    await next();
+  } catch (e) { say(e.message); busy = false; }
+}
+
+function newGame() {
+  game++;
+  me = $("side").value;
+  flipped = me === "b";
+  history = [{ fen:START }];
+  selected = null;
+  legal = [];
+  draw();
+  next();
+}
+
+$("new").onclick = newGame;
+$("side").onchange = newGame;
+$("flip").onclick = () => { flipped = !flipped; draw(); };
+$("undo").onclick = () => {
+  if (busy) return;
+  const first = me === "w" ? 1 : 2;       // shortest history that has a move of yours
+  if (history.length <= first) return;
+  do history.pop(); while (turn() !== me);
+  selected = null;
+  next();
+};
+$("save").onclick = async () => {
+  if (history.length < 2) return say("Make a move before saving.");
+  try { say("Saved to " + (await post("/save", { moves:history.slice(1).map(h => h.san) })).path); }
+  catch (e) { say(e.message); }
+};
+
+newGame();
 </script>
+</body>
+</html>
