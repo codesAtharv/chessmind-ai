@@ -2,7 +2,10 @@ import chess
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+import os
+from datetime import datetime
 
+import chess.pgn
 from chess_engine.engine import Engine
 
 app = FastAPI(title="ChessMind AI")
@@ -46,5 +49,27 @@ def apply(data: UserMove):
     move = chess.Move.from_uci(data.move)
     if move not in board.legal_moves:
         raise HTTPException(400, "Illegal move")
+    san = board.san(move)      # must come BEFORE push
     board.push(move)
-    return {"fen": board.fen()}
+    return {"fen": board.fen(), "san": san}
+
+class GameMoves(BaseModel):
+    moves: list[str]
+
+
+@app.post("/save")
+def save(data: GameMoves):
+    board = chess.Board()
+    for san in data.moves:
+        board.push_san(san)
+    game = chess.pgn.Game.from_board(board)
+    game.headers["White"] = "Atharv"
+    game.headers["Black"] = "ChessMind AI"
+    os.makedirs("data/games", exist_ok=True)
+    path = f"data/games/{datetime.now():%Y%m%d_%H%M%S}.pgn"
+    with open(path, "w") as f:
+        print(game, file=f)
+    return {"path": path}
+    
+from backend.review import register
+register(app, engine)

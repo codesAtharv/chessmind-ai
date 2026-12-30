@@ -16,7 +16,7 @@ def load(path):
 
 class Engine:
     def __init__(self):
-        self.judge = load(f"{ROOT}/v2/best.pt")
+        self.judge = load(f"{ROOT}/gm/gm.pt")
         self.style = load(f"{ROOT}/style/style.pt")
 
     def forward(self, model, board):

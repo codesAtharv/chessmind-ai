@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChessMind AI review</title>
+<style>
+:root { --size:min(92vw, 76vh, 560px); }
+* { box-sizing:border-box; margin:0; }
+body { background:#1d2433; color:#eef0f6; font-family:"Segoe UI",system-ui,sans-serif; padding:20px; }
+main { display:flex; flex-wrap:wrap; justify-content:center; gap:24px; }
+#board { display:grid; grid-template:repeat(8,1fr)/repeat(8,1fr); width:var(--size); height:var(--size); }
+.sq { display:flex; align-items:center; justify-content:center; font:calc(var(--size)/10)/1 "Segoe UI Symbol",sans-serif; }
+.l { background:#e8e4da; } .d { background:#5f7399; }
+.played { box-shadow:inset 0 0 0 100px rgba(242,184,75,.55); }
+.best { box-shadow:inset 0 0 0 5px #2fbf71; }
+.w { color:#fff; text-shadow:0 0 2px #000,0 1px 3px #000; } .b { color:#161a22; }
+aside { width:360px; max-width:92vw; background:#273044; border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:10px; }
+textarea, select { width:100%; background:#1d2433; color:#eef0f6; border:1px solid #44516f; border-radius:6px; padding:8px; }
+button { background:#36415b; color:#eef0f6; border:0; border-radius:6px; padding:10px; font-weight:600; cursor:pointer; }
+button.main { background:#f2b84b; color:#1d2433; }
+#note { min-height:90px; background:#1d2433; border-radius:6px; padding:12px; line-height:1.5; }
+.nav { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+#moves { max-height:220px; overflow-y:auto; display:grid; grid-template-columns:36px 1fr 1fr; align-content:start; gap:4px; }
+#moves button { padding:4px 8px; text-align:left; }
+#moves button.on { outline:2px solid #f2b84b; }
+.Best { color:#2fbf71 !important; } .Inaccuracy { color:#f2d04b !important; }
+.Mistake { color:#f59a45 !important; } .Blunder { color:#f16863 !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="board"></div>
+  <aside>
+    <h2>Game review</h2>
+    <input type="file" id="file" accept=".pgn">
+    <textarea id="pgn" rows="3" placeholder="Or paste your game's PGN here"></textarea>
+    <label>Review moves of
+      <select id="side"><option value="w">White</option><option value="b">Black</option><option value="both">Both players</option></select></label>
+    <button class="main" id="go">Review game</button>
+    <div id="summary"></div>
+    <div id="note" role="status">Choose a saved game from data\games, or paste a PGN.</div>
+    <div class="nav"><button id="prev">Previous</button><button id="next">Next</button></div>
+    <div id="moves"></div>
+  </aside>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const ICON = { k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
+let plies = [], at = -1, run = 0;
+
+async function post(url, body) {
+  const res = await fetch(url, { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Server error. Check PowerShell.");
+  return res.json();
+}
+
+function draw() {
+  const ply = plies[at];
+  const fen = ply ? ply.after : plies[0] ? plies[0].fen : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+  const cells = fen.split(" ")[0].split("/").join("").replace(/\d/g, n => " ".repeat(Number(n)));
+  const flip = $("side").value === "b";
+  const has = (move, sq) => move && (move.slice(0,2) === sq || move.slice(2,4) === sq);
+  $("board").innerHTML = "";
+  for (let i = 0; i < 64; i++) {
+    const n = flip ? 63 - i : i, f = n % 8, r = Math.floor(n / 8);
+    const sq = "abcdefgh"[f] + (8 - r), piece = cells[n];
+    const el = document.createElement("div");
+    el.className = "sq " + ((r + f) % 2 ? "d" : "l");
+    if (ply && has(ply.move, sq)) el.classList.add("played");
+    if (ply && ply.review && ply.review.label !== "Best" && has(ply.review.best, sq)) el.classList.add("best");
+    if (piece !== " ") {
+      const span = document.createElement("span");
+      span.textContent = ICON[piece.toLowerCase()] + "\uFE0E";
+      span.className = piece === piece.toUpperCase() ? "w" : "b";
+      el.append(span);
+    }
+    $("board").append(el);
+  }
+}
+
+function show(i) {
+  if (!plies.length) return;
+  at = Math.max(0, Math.min(i, plies.length - 1));
+  const p = plies[at];
+  $("note").textContent = `${Math.floor(at / 2) + 1}${at % 2 ? "…" : "."} ${p.san}: ` +
+    (p.review ? `${p.review.label}. ${p.review.text}` : "Not reviewed.");
+  [...$("moves").querySelectorAll("button")].forEach((b, n) => b.classList.toggle("on", n === at));
+  $("moves").querySelectorAll("button")[at].scrollIntoView({ block:"nearest" });
+  draw();
+}
+
+function list() {
+  $("moves").innerHTML = plies.map((p, i) => (i % 2 ? "" : `<span>${i / 2 + 1}.</span>`) +
+    `<button class="${p.review ? p.review.label : ""}">${p.san}</button>`).join("");
+  $("moves").querySelectorAll("button").forEach((b, i) => b.onclick = () => show(i));
+}
+
+$("file").onchange = async e => {
+  if (e.target.files[0]) $("pgn").value = await e.target.files[0].text();
+};
+
+$("go").onclick = async () => {
+  const id = ++run, side = $("side").value;
+  try {
+    const game = await post("/review/load", { pgn:$("pgn").value });
+    if (id !== run) return;
+    plies = game.plies;
+    list();
+    show(0);
+    const todo = plies.filter(p => side === "both" || p.fen.split(" ")[1] === side);
+    const count = {};
+    for (const [n, p] of todo.entries()) {
+      $("summary").textContent = `Reviewing move ${n + 1} of ${todo.length}…`;
+      const review = await post("/review/move", { fen:p.fen, move:p.move });
+      if (id !== run) return;
+      p.review = review;
+      count[review.label] = (count[review.label] || 0) + 1;
+      list();
+      show(at);
+    }
+    $("summary").textContent = Object.entries(count).map(([k, v]) => `${k}: ${v}`).join(",  ");
+  } catch (e) { $("note").textContent = e.message; }
+};
+
+$("prev").onclick = () => show(at - 1);
+$("next").onclick = () => show(at + 1);
+document.onkeydown = e => {
+  if (e.target.matches("textarea, select, input")) return;
+  if (e.key === "ArrowLeft") show(at - 1);
+  if (e.key === "ArrowRight") show(at + 1);
+};
+draw();
+</script>
+</body>
+</html>
