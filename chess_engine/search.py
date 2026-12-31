@@ -54,11 +54,15 @@ def negamax(board, depth, alpha, beta):
     return alpha
 
 
-def best_move(board, preference, depth=2):
+def best_move(board, preference, depth=3):
     """Best material result; the network's preference breaks ties."""
-    def rank(move):
+    best, choices = -10000, []
+    for move in list(board.legal_moves):
         board.push(move)
-        score = -negamax(board, depth, -10000, 10000)
+        score = -negamax(board, depth, -10000, -(best - 1))
         board.pop()
-        return score, preference(move)
-    return max(list(board.legal_moves), key=rank)
+        if score > best:
+            best, choices = score, [move]
+        elif score == best:
+            choices.append(move)
+    return max(choices, key=preference)
