@@ -19,11 +19,31 @@ def ordered(board, moves):
         return 10 * VALUES[victim] - VALUES[board.piece_type_at(move.from_square)]
     return sorted(moves, key=priority, reverse=True)
 
+def endgame_bonus(board):
+    others = [p for p in board.piece_map().values()
+              if p.piece_type not in (chess.PAWN, chess.KING)]
+    if len(others) > 3:
+        return 0
+    bonus, m = 0, material(board)
+    if abs(m) >= 3:   # push the weaker king to the edge, bring yours closer
+        loser = (not board.turn) if m > 0 else board.turn
+        lk, wk = board.king(loser), board.king(not loser)
+        f, r = chess.square_file(lk), chess.square_rank(lk)
+        edge = max(3 - f, f - 4) + max(3 - r, r - 4)
+        bonus = 0.08 * edge + 0.04 * (7 - chess.square_distance(lk, wk))
+        bonus = bonus if m > 0 else -bonus
+    for square, p in board.piece_map().items():
+        if p.piece_type == chess.PAWN:   # encourage passing forward
+            rank = chess.square_rank(square)
+            step = rank if p.color else 7 - rank
+            bonus += 0.03 * step if p.color == board.turn else -0.03 * step
+    return bonus
+
 def quiesce(board, alpha, beta):
     """Finish all captures before counting material."""
     if board.is_checkmate():
         return -1000
-    score = material(board)
+    score = material(board)+ endgame_bonus(board)
     if score >= beta:
         return beta
     alpha = max(alpha, score)
@@ -41,6 +61,8 @@ def negamax(board, depth, alpha, beta):
     if board.is_checkmate():
         return -1000 - depth          # prefer faster mates
     if board.is_stalemate() or board.is_insufficient_material():
+        return 0
+    if board.is_repetition(2):
         return 0
     if depth == 0:
         return quiesce(board, alpha, beta)
@@ -66,3 +88,4 @@ def best_move(board, preference, depth=3):
         elif score == best:
             choices.append(move)
     return max(choices, key=preference)
+
