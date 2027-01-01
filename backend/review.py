@@ -16,7 +16,7 @@ from chess_engine.search import VALUES, material
 DEPTH = 2   # replies checked for every move (use 1 if too slow)
 DEEP = 3    # deeper check for captures and checks, to spot sacrifices
 CACHE = "data/reviews"
-VERSION = "3"   # change this after changing the model or review logic
+VERSION = "4"   # change this after changing the model or review logic
 
 class Pgn(BaseModel):
     pgn: str
@@ -106,7 +106,12 @@ def top_lines(board, policy, deep):
     return [{"move": m.uci(), "san": board.san(m),
              "score": deep[m][0] if board.turn else -deep[m][0],
              "line": board.variation_san(deep[m][1])} for m in moves]
-
+def steps(board, moves):
+    temp, out = board.copy(stack=False), []
+    for move in moves:
+        temp.push(move)
+        out.append({"move": move.uci(), "fen": temp.fen()})
+    return out
 def review_move(engine, board, played):
     policy = engine.forward(engine.judge, board)[0][0]
     results = {m: evaluate(board, m, DEPTH) for m in list(board.legal_moves)}
@@ -185,6 +190,8 @@ def review_move(engine, board, played):
     return {"label": label, "best": best.uci(), "best_san": best_san,
             "text": " ".join(notes),
             "accuracy": accuracy,
+            "best_line": steps(board, best_line),
+            "played_line": steps(board, line),
             "score_before": sign * best_score,
             "score_after": sign * score,
             "value_before": sign * engine.value(board, best),

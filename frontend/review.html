@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ChessMind AI review</title>
 <style>
-:root { --size:min(92vw, 76vh, 560px); }
+:root { --size:min(92vw, 60vh, 560px); }
 * { box-sizing:border-box; margin:0; }
 body { background:#1d2433; color:#eef0f6; font-family:"Segoe UI",system-ui,sans-serif; padding:20px; }
 main { display:flex; flex-wrap:wrap; justify-content:center; gap:24px; }
@@ -28,21 +28,32 @@ button.main { background:#f2b84b; color:#1d2433; }
 .Mistake { color:#f59a45 !important; } .Blunder { color:#f16863 !important; }
 .Brilliant { color:#2dd4bf !important; } .Great { color:#6ea8fe !important; }
 .Excellent { color:#8fd16a !important; } .Miss { color:#ff7aa2 !important; }
+#bar { height:14px; background:#11151f; border-radius:7px; overflow:hidden; }
+#fill { height:100%; width:50%; background:#eef0f6; }
+#graph { width:100%; height:70px; background:#11151f; border-radius:6px; cursor:pointer; }
+#board { position:relative; }
+#arrows { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 </style>
 </head>
 <body>
 <main>
-  <div id="board"></div>
+  <section style="width:var(--size); display:flex; flex-direction:column; gap:10px">
+    <div id="bar"><div id="fill"></div></div>
+    <div id="board"></div>
+    <div class="nav"><button id="prev">Previous</button><button id="next">Next</button></div>
+    <div class="nav"><button id="bestBtn">Best</button><button id="lineBtn">Show moves</button></div>
+    <div class="nav"><button id="replyBtn">After my move</button><button id="key">Next key move</button></div>
+    <div id="note" role="status">Choose a saved game from data\games, or paste a PGN.</div>
+  </section>
   <aside>
     <h2>Game review</h2>
     <input type="file" id="file" accept=".pgn">
-    <textarea id="pgn" rows="3" placeholder="Or paste your game's PGN here"></textarea>
+    <textarea id="pgn" rows="2" placeholder="Or paste your game's PGN here"></textarea>
     <label>Review moves of
       <select id="side"><option value="w">White</option><option value="b">Black</option><option value="both">Both players</option></select></label>
     <button class="main" id="go">Review game</button>
     <div id="summary"></div>
-    <div id="note" role="status">Choose a saved game from data\games, or paste a PGN.</div>
-    <div class="nav"><button id="prev">Previous</button><button id="next">Next</button></div>
+    <svg id="graph" viewBox="0 0 100 40" preserveAspectRatio="none"></svg>
     <div id="moves"></div>
   </aside>
 </main>
@@ -57,20 +68,21 @@ async function post(url, body) {
   return res.json();
 }
 
+let view = null, timer = null;
+
 function draw() {
   const ply = plies[at];
-  const fen = ply ? ply.after : plies[0] ? plies[0].fen : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+  const fen = view ? view.fen : ply ? ply.after : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
   const cells = fen.split(" ")[0].split("/").join("").replace(/\d/g, n => " ".repeat(Number(n)));
   const flip = $("side").value === "b";
-  const has = (move, sq) => move && (move.slice(0,2) === sq || move.slice(2,4) === sq);
+  const move = view ? view.move : ply && ply.move;
   $("board").innerHTML = "";
   for (let i = 0; i < 64; i++) {
     const n = flip ? 63 - i : i, f = n % 8, r = Math.floor(n / 8);
     const sq = "abcdefgh"[f] + (8 - r), piece = cells[n];
     const el = document.createElement("div");
     el.className = "sq " + ((r + f) % 2 ? "d" : "l");
-    if (ply && has(ply.move, sq)) el.classList.add("played");
-    if (ply && ply.review && ply.review.label !== "Best" && has(ply.review.best, sq)) el.classList.add("best");
+    if (move && (move.slice(0,2) === sq || move.slice(2,4) === sq)) el.classList.add("played");
     if (piece !== " ") {
       const span = document.createElement("span");
       span.textContent = ICON[piece.toLowerCase()] + "\uFE0E";
@@ -79,6 +91,32 @@ function draw() {
     }
     $("board").append(el);
   }
+  const point = sq => {
+    const f = "abcdefgh".indexOf(sq[0]), r = Number(sq[1]);
+    return [(flip ? 7 - f : f) + 0.5, (flip ? r - 1 : 8 - r) + 0.5];
+  };
+  const arrows = (view && view.arrows || []).map(([m, color]) => {
+    const [x1, y1] = point(m.slice(0,2)), [x2, y2] = point(m.slice(2,4));
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="0.18" stroke-linecap="round" opacity="0.85"/>` +
+      `<circle cx="${x2}" cy="${y2}" r="0.25" fill="${color}" opacity="0.85"/>`;
+  });
+  $("board").insertAdjacentHTML("beforeend", `<svg id="arrows" viewBox="0 0 8 8">${arrows.join("")}</svg>`);
+}
+
+function stop() { clearInterval(timer); view = null; }
+
+function play(line) {
+  const ply = plies[at];
+  clearInterval(timer);
+  view = { fen: ply.fen };
+  draw();
+  let i = 0;
+  timer = setInterval(() => {
+    if (i >= line.length) return clearInterval(timer);
+    const step = line[i++];
+    view = { fen: step.fen, move: step.move, arrows: [[step.move, "#f2b84b"]] };
+    draw();
+  }, 900);
 }
 
 function show(i) {
@@ -89,9 +127,22 @@ function show(i) {
     (p.review ? `${p.review.label}. ${p.review.text}` : "Not reviewed.");
   [...$("moves").querySelectorAll("button")].forEach((b, n) => b.classList.toggle("on", n === at));
   $("moves").querySelectorAll("button")[at].scrollIntoView({ block:"nearest" });
+  stop();
   draw();
+  chart();
 }
-
+function chart() {
+  let last = 0.5;
+  const pts = plies.map(p => {
+    if (p.review) last = 1 / (1 + Math.exp(-0.5 * p.review.score_after));
+    return last;
+  });
+  const x = i => i * 100 / Math.max(1, plies.length - 1);
+  $("fill").style.width = pts[at] * 100 + "%";
+  $("graph").innerHTML =
+    `<polygon fill="#eef0f6" points="0,40 ${pts.map((v, i) => `${x(i)},${40 - v * 40}`).join(" ")} 100,40"/>` +
+    `<line x1="${x(at)}" x2="${x(at)}" y1="0" y2="40" stroke="#f2b84b"/>`;
+}
 function list() {
   $("moves").innerHTML = plies.map((p, i) => (i % 2 ? "" : `<span>${i / 2 + 1}.</span>`) +
     `<button class="${p.review ? p.review.label : ""}">${p.san}</button>`).join("");
@@ -130,7 +181,26 @@ $("go").onclick = async () => {
     }).join("\n\n");
   } catch (e) { $("note").textContent = e.message; }
 };
-
+$("key").onclick = () => {
+  const key = ["Brilliant", "Great", "Miss", "Mistake", "Blunder"];
+  const found = plies.map((p, i) => p.review && key.includes(p.review.label) ? i : -1)
+    .filter(i => i >= 0);
+  if (found.length) show(found.find(i => i > at) ?? found[0]);
+};
+$("graph").onclick = e => {
+  const box = $("graph").getBoundingClientRect();
+  show(Math.round((e.clientX - box.left) / box.width * (plies.length - 1)));
+};
+const reviewed = () => plies[at] && plies[at].review;
+$("bestBtn").onclick = () => {
+  if (!reviewed()) return;
+  stop();
+  const p = plies[at];
+  view = { fen: p.fen, arrows: [[p.move, "#f59a45"], [p.review.best, "#2fbf71"]] };
+  draw();
+};
+$("lineBtn").onclick = () => reviewed() && play(plies[at].review.best_line);
+$("replyBtn").onclick = () => reviewed() && play(plies[at].review.played_line);
 $("prev").onclick = () => show(at - 1);
 $("next").onclick = () => show(at + 1);
 document.onkeydown = e => {
