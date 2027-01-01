@@ -43,6 +43,7 @@ button.main { background:#f2b84b; color:#1d2433; }
     <div class="nav"><button id="prev">Previous</button><button id="next">Next</button></div>
     <div class="nav"><button id="bestBtn">Best</button><button id="lineBtn">Show moves</button></div>
     <div class="nav"><button id="replyBtn">After my move</button><button id="key">Next key move</button></div>
+    <div class="nav"><button id="retry">Retry</button><button id="hint">Hint</button></div>
     <div id="note" role="status">Choose a saved game from data\games, or paste a PGN.</div>
   </section>
   <aside>
@@ -76,6 +77,7 @@ function draw() {
   const cells = fen.split(" ")[0].split("/").join("").replace(/\d/g, n => " ".repeat(Number(n)));
   const flip = $("side").value === "b";
   const move = view ? view.move : ply && ply.move;
+
   $("board").innerHTML = "";
   for (let i = 0; i < 64; i++) {
     const n = flip ? 63 - i : i, f = n % 8, r = Math.floor(n / 8);
@@ -89,6 +91,8 @@ function draw() {
       span.className = piece === piece.toUpperCase() ? "w" : "b";
       el.append(span);
     }
+    if (view && view.sel === sq) el.classList.add("played");
+    el.onclick = () => tryMove(sq);
     $("board").append(el);
   }
   const point = sq => {
@@ -201,6 +205,57 @@ $("bestBtn").onclick = () => {
 };
 $("lineBtn").onclick = () => reviewed() && play(plies[at].review.best_line);
 $("replyBtn").onclick = () => reviewed() && play(plies[at].review.played_line);
+const say = text => $("note").textContent = text;
+
+$("retry").onclick = () => {
+  if (!reviewed()) return;
+  stop();
+  view = { fen: plies[at].fen, tries: 0, hints: 0 };
+  draw();
+  say("Find a better move. Click a piece, then its square.");
+};
+
+$("hint").onclick = () => {
+  if (!view || view.tries === undefined) return;
+  view.hints++;
+  view.sel = plies[at].review.best.slice(0, 2);
+  draw();
+  say("Hint: move the highlighted piece.");
+};
+
+async function tryMove(sq) {
+  const v = view;
+  if (!v || v.tries === undefined || v.busy) return;
+  const { moves } = await post("/legal", { fen: v.fen });
+  if (view !== v) return;
+  const options = v.sel ? moves.filter(m => m.startsWith(v.sel + sq)) : [];
+  const move = options.find(m => m.endsWith("q")) || options[0];
+  if (!move) {
+    v.sel = moves.some(m => m.startsWith(sq)) ? sq : null;
+    return draw();
+  }
+  v.busy = true;
+  v.tries++;
+  const best = plies[at].review.best;
+  say("Checking...");
+  const result = move === best ? null : await post("/review/move", { fen: v.fen, move });
+  if (view !== v) return;
+  if (!result || result.accuracy >= 95) {
+    play(plies[at].review.best_line);
+    say(`${result ? "Also strong!" : "Correct!"} Attempts: ${v.tries}, hints: ${v.hints}.`);
+    return;
+  }
+  const [mine, reply] = result.played_line;
+  view = { fen: mine.fen, arrows: reply ? [[reply.move, "#f16863"]] : [] };
+  draw();
+  say(`${result.label}. The red arrow shows the expected reply. Try again.`);
+  const shown = view;
+  setTimeout(() => {
+    if (view !== shown) return;
+    view = { ...v, busy: false, sel: null };
+    draw();
+  }, 2500);
+}
 $("prev").onclick = () => show(at - 1);
 $("next").onclick = () => show(at + 1);
 document.onkeydown = e => {
