@@ -26,6 +26,8 @@ button.main { background:#f2b84b; color:#1d2433; }
 #moves button.on { outline:2px solid #f2b84b; }
 .Best { color:#2fbf71 !important; } .Inaccuracy { color:#f2d04b !important; }
 .Mistake { color:#f59a45 !important; } .Blunder { color:#f16863 !important; }
+.Brilliant { color:#2dd4bf !important; } .Great { color:#6ea8fe !important; }
+.Excellent { color:#8fd16a !important; } .Miss { color:#ff7aa2 !important; }
 </style>
 </head>
 <body>
@@ -109,17 +111,23 @@ $("go").onclick = async () => {
     list();
     show(0);
     const todo = plies.filter(p => side === "both" || p.fen.split(" ")[1] === side);
-    const count = {};
     for (const [n, p] of todo.entries()) {
       $("summary").textContent = `Reviewing move ${n + 1} of ${todo.length}…`;
       const review = await post("/review/move", { fen:p.fen, move:p.move });
       if (id !== run) return;
       p.review = review;
-      count[review.label] = (count[review.label] || 0) + 1;
       list();
       show(at);
     }
-    $("summary").textContent = Object.entries(count).map(([k, v]) => `${k}: ${v}`).join(",  ");
+    $("summary").innerText = ["w", "b"].map(c => {
+      const mine = todo.filter(p => p.fen.split(" ")[1] === c);
+      if (!mine.length) return "";
+      const acc = mine.reduce((s, p) => s + p.review.accuracy, 0) / mine.length;
+      const n = {};
+      mine.forEach(p => n[p.review.label] = (n[p.review.label] || 0) + 1);
+      return `${c === "w" ? "White" : "Black"}: ${acc.toFixed(1)} accuracy\n` +
+        Object.entries(n).map(([k, v]) => `${k} ${v}`).join(", ");
+    }).join("\n\n");
   } catch (e) { $("note").textContent = e.message; }
 };
 
