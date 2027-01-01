@@ -1,5 +1,9 @@
 import io
+import math
 
+import hashlib
+import json
+import os
 import chess
 import chess.pgn
 from fastapi import HTTPException
@@ -11,7 +15,8 @@ from chess_engine.search import VALUES, material
 
 DEPTH = 2   # replies checked for every move (use 1 if too slow)
 DEEP = 3    # deeper check for captures and checks, to spot sacrifices
-
+CACHE = "data/reviews"
+VERSION = "3"   # change this after changing the model or review logic
 
 class Pgn(BaseModel):
     pgn: str
@@ -92,6 +97,15 @@ def trade(info):
         parts.append("you win " + ", ".join(info["won"]))
     return " and ".join(parts)
 
+def rank(engine_policy, results, move):
+    return results[move][0], engine_policy[move_to_index(move)].item()
+
+
+def top_lines(board, policy, deep):
+    moves = sorted(deep, key=lambda m: rank(policy, deep, m), reverse=True)[:3]
+    return [{"move": m.uci(), "san": board.san(m),
+             "score": deep[m][0] if board.turn else -deep[m][0],
+             "line": board.variation_san(deep[m][1])} for m in moves]
 
 def review_move(engine, board, played):
     policy = engine.forward(engine.judge, board)[0][0]
@@ -99,6 +113,8 @@ def review_move(engine, board, played):
     shallow = max(results, key=lambda m: results[m][0])
     check = {m for m in results if board.is_capture(m) or board.gives_check(m)}
     check |= {shallow, played}
+    check |= set(sorted(results, key=lambda m: rank(policy, results, m),
+                        reverse=True)[:3])
     deep = {m: evaluate(board, m, DEEP) for m in check}
 
     best = max(deep, key=lambda m: (deep[m][0], policy[move_to_index(m)].item()))
@@ -112,16 +128,31 @@ def review_move(engine, board, played):
     mate_missed = best_score >= 900 and score < 900
     allows_mate = score <= -900
 
-    if played == best or (lost <= 0 and drop <= 0.15):
-        label = "Best" if played == best else "Good"
-    elif mate_missed or allows_mate or lost >= 3:
+    others = [deep[m][0] for m in deep if m != best]
+    only_move = bool(others) and best_score - max(others) >= 2
+
+    if played == best:
+        if top["sacrifice"]:
+            label = "Brilliant"
+        elif only_move and not board.is_capture(played):
+            label = "Great"
+        else:
+            label = "Best"
+    elif mate_missed or allows_mate or (lost >= 3 and score < start):
         label = "Blunder"
-    elif lost >= 1 or drop > 0.3:
+    elif lost >= 1 and score >= start and best_score > start:
+        label = "Miss"
+    elif lost >= 1:
         label = "Mistake"
-    elif drop > 0.15:
+    elif drop > 0.3:
         label = "Inaccuracy"
-    else:
+    elif drop > 0.1:
         label = "Good"
+    else:
+        label = "Excellent"
+
+    chance = lambda s: 1 / (1 + math.exp(-0.5 * s))
+    accuracy = 100 * math.exp(-4 * max(0, chance(best_score) - chance(score)))
 
     notes = []
     if played == best:
@@ -150,8 +181,15 @@ def review_move(engine, board, played):
             notes.append(f"No material difference found. The network prefers {best_san} "
                          "for position, but it can't say exactly why.")
 
+    sign = 1 if board.turn else -1   # all scores from White's side
     return {"label": label, "best": best.uci(), "best_san": best_san,
-            "text": " ".join(notes)}
+            "text": " ".join(notes),
+            "accuracy": accuracy,
+            "score_before": sign * best_score,
+            "score_after": sign * score,
+            "value_before": sign * engine.value(board, best),
+            "value_after": sign * engine.value(board, played),
+            "top": top_lines(board, policy, deep)}
 
 
 def register(app, engine):
@@ -179,4 +217,13 @@ def register(app, engine):
         played = chess.Move.from_uci(data.move)
         if played not in board.legal_moves:
             raise HTTPException(400, "Illegal move")
-        return review_move(engine, board, played)
+        key = f"{VERSION}|{DEPTH}|{DEEP}|{data.fen}|{data.move}"
+        path = f"{CACHE}/{hashlib.md5(key.encode()).hexdigest()}.json"
+        if os.path.exists(path):
+            with open(path) as f:
+                return json.load(f)
+        result = review_move(engine, board, played)
+        os.makedirs(CACHE, exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(result, f)
+        return result
